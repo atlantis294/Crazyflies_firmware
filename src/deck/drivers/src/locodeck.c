@@ -57,6 +57,7 @@
 #include "lpsTdoa2Tag.h"
 #include "lpsTdoa3Tag.h"
 #include "lpsTwrTag.h"
+#include "lpsTOF_JF.h"
 
 
 #define CS_PIN DECK_GPIO_IO1
@@ -93,16 +94,9 @@ static const uint32_t locoHealthProbeMs = 2000;
 // combinedAnchorPositionOk to enable sending the anchor rangings to the Kalman filter
 
 static lpsAlgoOptions_t algoOptions = {
-  // .userRequestedMode is the wanted algorithm, available as a parameter
-#if defined(CONFIG_DECK_LOCO_ALGORITHM_TDOA2)
-  .userRequestedMode = lpsMode_TDoA2,
-#elif defined(CONFIG_DECK_LOCO_ALGORITHM_TDOA3)
-  .userRequestedMode = lpsMode_TDoA3,
-#elif defined(CONFIG_DECK_LOCO_ALGORITHM_TWR)
-  .userRequestedMode = lpsMode_TWR,
-#else
-  .userRequestedMode = lpsMode_auto,
-#endif
+  // .userRequestedMode is the wanted algorithm, available as a parameter.
+  // TOF_JF est force pendant le developpement (pas de #if sur le Kconfig).
+  .userRequestedMode = lpsMode_TOF_JF,
   // .currentRangingMode is the currently running algorithm, available as a log
   // lpsMode_auto is an impossible mode which forces initialization of the requested mode
   // at startup
@@ -115,10 +109,20 @@ struct {
   uwbAlgorithm_t *algorithm;
   char *name;
 } algorithmsList[LPS_NUMBER_OF_ALGORITHMS + 1] = {
-  [lpsMode_TWR] = {.algorithm = &uwbTwrTagAlgorithm, .name="TWR"},
-  [lpsMode_TDoA2] = {.algorithm = &uwbTdoa2TagAlgorithm, .name="TDoA2"},
-  [lpsMode_TDoA3] = {.algorithm = &uwbTdoa3TagAlgorithm, .name="TDoA3"},
+  [lpsMode_TWR]    = {.algorithm = &uwbTwrTagAlgorithm,   .name = "TWR"},
+  [lpsMode_TDoA2]  = {.algorithm = &uwbTdoa2TagAlgorithm, .name = "TDoA2"},
+  [lpsMode_TDoA3]  = {.algorithm = &uwbTdoa3TagAlgorithm, .name = "TDoA3"},
+  [lpsMode_TOF_JF] = {.algorithm = &uwbTOF_JFAlgorithm,   .name = "TOF_JF"},
 };
+
+// Nom sur d'un mode (l'entree 0 = lpsMode_auto n'a pas de nom : evite un %s sur NULL)
+static const char* modeName(const lpsMode_t mode)
+{
+  if (mode <= LPS_NUMBER_OF_ALGORITHMS && algorithmsList[mode].name != NULL) {
+    return algorithmsList[mode].name;
+  }
+  return "none";
+}
 
 #if defined(CONFIG_DECK_LOCO_ALGORITHM_TDOA2)
 static uwbAlgorithm_t *algorithm = &uwbTdoa2TagAlgorithm;
@@ -304,11 +308,14 @@ uint8_t locoDeckGetActiveAnchorIdList(uint8_t unorderedAnchorList[], const int m
 static bool switchToMode(const lpsMode_t newMode) {
   bool result = false;
 
-  if (lpsMode_auto != newMode && newMode <= LPS_NUMBER_OF_ALGORITHMS) {
+  if (lpsMode_auto != newMode &&
+      newMode <= LPS_NUMBER_OF_ALGORITHMS &&
+      algorithmsList[newMode].algorithm != NULL) {
+
     // Print stats for the mode we are leaving before resetting counters
     DEBUG_PRINT("DWM: leaving %s -> going to %s (rx=%lu timeout=%lu failed=%lu)\n",
-                algorithmsList[algoOptions.currentRangingMode].name,
-                algorithmsList[newMode].name,
+                modeName(algoOptions.currentRangingMode),
+                modeName(newMode),
                 (unsigned long)dbgRxCount,
                 (unsigned long)dbgTimeoutCount,
                 (unsigned long)dbgFailedCount);
@@ -317,13 +324,12 @@ static bool switchToMode(const lpsMode_t newMode) {
     dbgFailedCount = 0;
 
     algoOptions.currentRangingMode = newMode;
-    algorithm = algorithmsList[algoOptions.currentRangingMode].algorithm;
-
+    algorithm = algorithmsList[newMode].algorithm;
+    DEBUG_PRINT("JF: switchToMode = %d\n", newMode);
     algorithm->init(dwm);
     timeout = algorithm->onEvent(dwm, eventTimeout);
     DEBUG_PRINT("DWM: mode %s init done, first timeout=%lu ms\n",
-                algorithmsList[algoOptions.currentRangingMode].name,
-                (unsigned long)timeout);
+                modeName(newMode), (unsigned long)timeout);
 
     result = true;
   }
@@ -337,9 +343,12 @@ static void autoModeSearchTryMode(const lpsMode_t newMode, const uint32_t now) {
   switchToMode(newMode);
 }
 
+// La recherche automatique ne parcourt que TWR, TDoA2, TDoA3.
+// TOF_JF n'en fait pas partie (son isRangingOk() renvoie toujours true,
+// elle serait donc verrouillee a tort).
 static lpsMode_t autoModeSearchGetNextMode() {
   lpsMode_t newMode = algoOptions.currentRangingMode + 1;
-  if (newMode > LPS_NUMBER_OF_ALGORITHMS) {
+  if (newMode > lpsMode_TDoA3) {
     newMode = lpsMode_TWR;
   }
 
@@ -359,13 +368,13 @@ static void processAutoModeSwitching() {
           // We have found an algorithm, stop searching and lock to it.
           algoOptions.modeAutoSearchActive = false;
           DEBUG_PRINT("Automatic mode: detected %s (rx=%lu timeout=%lu failed=%lu)\n",
-                      algorithmsList[algoOptions.currentRangingMode].name,
+                      modeName(algoOptions.currentRangingMode),
                       (unsigned long)dbgRxCount,
                       (unsigned long)dbgTimeoutCount,
                       (unsigned long)dbgFailedCount);
         } else {
           DEBUG_PRINT("DWM: %s ranging NOT ok (rx=%lu timeout=%lu failed=%lu), trying next\n",
-                      algorithmsList[algoOptions.currentRangingMode].name,
+                      modeName(algoOptions.currentRangingMode),
                       (unsigned long)dbgRxCount,
                       (unsigned long)dbgTimeoutCount,
                       (unsigned long)dbgFailedCount);
@@ -389,7 +398,7 @@ static void handleModeSwitch() {
     resetAutoSearchMode();
     if (algoOptions.userRequestedMode != algoOptions.currentRangingMode) {
       if (switchToMode(algoOptions.userRequestedMode)) {
-        DEBUG_PRINT("Switching to mode %s\n", algorithmsList[algoOptions.currentRangingMode].name);
+        DEBUG_PRINT("Switching to mode %s\n", modeName(algoOptions.currentRangingMode));
       }
     }
   }
@@ -401,6 +410,7 @@ static void uwbTask(void* parameters) {
   algoOptions.currentRangingMode = lpsMode_auto;
 
   systemWaitStart();
+  DEBUG_PRINT("JF: uwbTask START\n");
 
   while(1) {
     xSemaphoreTake(algoSemaphore, portMAX_DELAY);
@@ -551,6 +561,7 @@ static uint8_t locoDeckStatus() {
 
 static void dwm1000Init(DeckInfo *info)
 {
+  DEBUG_PRINT("JF: dwm1000Init START\n");
   EXTI_InitTypeDef EXTI_InitStructure;
 
   spiBegin();
@@ -589,14 +600,10 @@ static void dwm1000Init(DeckInfo *info)
   dwSetDefaults(dwm);
 
 
-  #ifdef CONFIG_DECK_LOCO_LONGER_RANGE
-  dwEnableMode(dwm, MODE_SHORTDATA_MID_ACCURACY);
-  #else
+  // Configuration radio identique au MDEK1001
   dwEnableMode(dwm, MODE_SHORTDATA_FAST_ACCURACY);
-  #endif
-
-  dwSetChannel(dwm, CHANNEL_2);
-  dwSetPreambleCode(dwm, PREAMBLE_CODE_64MHZ_9);
+  dwSetChannel(dwm, CHANNEL_5);
+  dwSetPreambleCode(dwm, PREAMBLE_CODE_64MHZ_10);
 
   #ifdef CONFIG_DECK_LOCO_FULL_TX_POWER
   dwUseSmartPower(dwm, false);
@@ -636,6 +643,7 @@ static void dwm1000Init(DeckInfo *info)
   EXTI_Init(&EXTI_InitStructure);
 
   isInit = true;
+  DEBUG_PRINT("JF: dwm1000Init OK\n");
 }
 
 uint16_t locoDeckGetRangingState() {
@@ -735,6 +743,7 @@ LOG_GROUP_START(loco)
  * |   1   | TWR    | \n
  * |   2   | TDoA 2 | \n
  * |   3   | TDoA 3 | \n
+ * |   4   | TOF_JF | \n
  */
 LOG_ADD_CORE(LOG_UINT8, mode, &algoOptions.currentRangingMode)
 
@@ -745,6 +754,7 @@ LOG_GROUP_STOP(loco)
 /**
  * The Loco Positioning System implements three different positioning modes:
  * Two Way Ranging (TWR), Time Difference of Arrival 2 (TDoA 2) and Time Difference of Arrival 3 (TDoA 3)
+ * plus a custom peer-to-peer SS-TWR mode (TOF_JF).
  *
  * ### TWR mode
  *
@@ -799,6 +809,7 @@ PARAM_GROUP_START(loco)
  * |   1   | TWR    |\n
  * |   2   | TDoA 2 |\n
  * |   3   | TDoA 3 |\n
+ * |   4   | TOF_JF |\n
  */
 PARAM_ADD_CORE(PARAM_UINT8, mode, &algoOptions.userRequestedMode)
 

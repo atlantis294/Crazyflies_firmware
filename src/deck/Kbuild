@@ -2,3 +2,4 @@ obj-y += api/
 obj-y += backends/
 obj-y += core/
 obj-y += drivers/src/
+obj-$(CONFIG_DECK_LOCO)  += drivers/src/lpsTOF_JF.o

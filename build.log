@@ -1,0 +1,25 @@
+make[1] : on entre dans le répertoire « /home/jf/Documents/These_CAS_ISL/crazyflie/crazyflie-firmware/build »
+  Using .. as source for kernel
+  GEN     ./Makefile
+  CC      src/deck/drivers/src/lpsTOF_JF.o
+python3 ../tools/make/versionTemplate.py --crazyflie-base .. ../src/utils/src/version.vtpl src/utils/src/version_gen.c
+  CC      src/deck/drivers/src/locodeck.o
+  CC      src/utils/src/version_gen.o
+  LD      src/utils/src/version.o
+  LD      src/utils/src/built-in.o
+  LD      src/utils/built-in.o
+  LD      src/deck/drivers/src/built-in.o
+  LD      src/deck/built-in.o
+  LD      src/built-in.o
+  LD      firmware
+  CHECK cf2.elf
+[94m336[0m parameters and [92m573[0m log vars in elf
+  COPY  cf2.hex
+  COPY  cf2.bin
+Build for the cf2 platform!
+Build 106:654832287780 (2026.08 +106) [1;31mMODIFIED[m
+Version extracted from git
+Flash |  309376/1032192 (30%),  722816 free | text: 301284, data: 8092, ccmdata: 0
+RAM   |  103024/131072  (79%),   28048 free | bss: 94932, data: 8092
+CCM   |   55640/65536   (85%),    9896 free | ccmbss: 55640, ccmdata: 0
+make[1] : on quitte le répertoire « /home/jf/Documents/These_CAS_ISL/crazyflie/crazyflie-firmware/build »
