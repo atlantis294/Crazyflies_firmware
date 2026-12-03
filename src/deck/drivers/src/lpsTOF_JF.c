@@ -195,8 +195,7 @@ static void sendPoll(dwDevice_t *dev, uint16_t dest)
     dwWaitForResponse(dev, true);
     dwStartTransmit(dev);
 
-    DEBUG_PRINT("TOF_JF: TX POLL target=%04X seq=%u\n",
-                dest, seq);
+    // DEBUG_PRINT("TOF_JF: TX POLL target=%04X seq=%u\n", dest, seq);
 }
 
 static void sendResp(dwDevice_t *dev,
@@ -276,6 +275,10 @@ static void onReceived(dwDevice_t *dev)
     uint8_t func  = rxFrame[9];
     uint8_t rxSeq = rxFrame[2];
 
+    //  Ajout des nouveaux si on ne les connait pas
+    nbAdd(src);
+    nbAdd(dest);
+
     bool forMe = (dest == myId);
     bool bcast = (dest == TARGET_ALL);
     bool txStarted = false;
@@ -285,15 +288,13 @@ static void onReceived(dwDevice_t *dev)
         return;
     }
 
-    DEBUG_PRINT("TOF_JF: RX func=%02X src=%04X dest=%04X\n",
-                func, src, dest);
+    // DEBUG_PRINT("func=%02X src=%04X dest=%04X\n", func, src, dest);
 
     if (func == FUNC_POLL && (forMe || bcast)) {
         dwTime_t rxTs;
         dwGetReceiveTimestamp(dev, &rxTs);
 
         sendResp(dev, src, rxSeq, &rxTs);
-        nbAdd(src);
         txStarted = true;
     }
 
@@ -315,58 +316,40 @@ static void onReceived(dwDevice_t *dev)
 
         uint32_t respRx32 = (uint32_t)(rxTs.full - AD_HALF);
 
-        int32_t rtdInit =
-            (int32_t)(respRx32 - (uint32_t)pollTx.full);
+        int32_t rtdInit = (int32_t)(respRx32 - (uint32_t)pollTx.full);
 
-        int32_t rtdResp =
-            (int32_t)(respTx32 - pollRx32);
+        int32_t rtdResp = (int32_t)(respTx32 - pollRx32);
 
-        double ratio =
-            carrier * (FREQ_OFFSET_MULTIPLIER *
-            HERTZ_TO_PPM_MULTIPLIER_CHAN_5 / 1.0e6);
+        double ratio = carrier * (FREQ_OFFSET_MULTIPLIER * HERTZ_TO_PPM_MULTIPLIER_CHAN_5 / 1.0e6);
 
-        double tofTicks =
-            ((double)rtdInit -
-             (double)rtdResp * (1.0 - ratio)) / 2.0;
+        double tofTicks = ((double)rtdInit - (double)rtdResp * (1.0 - ratio)) / 2.0;
 
-        double d = tofTicks / LOCODECK_TS_FREQ
-                   * SPEED_OF_LIGHT;
+        double d = tofTicks / LOCODECK_TS_FREQ * SPEED_OF_LIGHT;
 
         if (d < 0.0) d = 0.0;
 
         awaiting = false;
         rxRespCount++;
 
-        nbAdd(src);
-
         int idx = nbIndex(src);
         if (idx >= 0) {
             nbDist[idx] = (float)d;
         }
 
-        DEBUG_PRINT("TOF_JF: DIST %04X -> %04X : %.2f m\n",
-                    myId, src, d);
+        DEBUG_PRINT("%04X,%04X,%.2f\n", myId, src, d);
 
-        sendDistance(dev, src,
-                     (int32_t)(d * 100.0 + 0.5));
+        sendDistance(dev, src, (int32_t)(d * 100.0 + 0.5));
 
         txStarted = true;
     }
-
-    else if (func == FUNC_DISTANCE &&
-             forMe &&
-             len >= MAC16_DIST_LEN) {
-
+    else if (func == FUNC_DISTANCE && len >= MAC16_DIST_LEN)
+    {
         int32_t cm;
         memcpy(&cm, &rxFrame[10], 4);
 
-        nbAdd(src);
-        remoteSrc = src;
-        remoteDst = myId;
-        remoteDist = cm / 100.0f;
+        float distance = cm / 100.0f;
 
-        DEBUG_PRINT("TOF_JF: DIST RX %04X -> %04X : %.2f m\n",
-                    src, myId, (double)remoteDist);
+        DEBUG_PRINT("%04X,%04X,%.2f\n",src, dest, (double)distance);
     }
 
     if (!txStarted) {
@@ -440,7 +423,6 @@ static uint32_t onEvent(dwDevice_t *dev, uwbEvent_t event)
       return 0;
 
     case eventPacketSent:
-      DEBUG_PRINT("TOF_JF: TX done func=%02X\n", lastTx);
       txPending = false;
 
       if (lastTx == FUNC_POLL) {
@@ -468,8 +450,6 @@ static uint32_t onEvent(dwDevice_t *dev, uwbEvent_t event)
 
 static void init(dwDevice_t *dev)
 {
-  DEBUG_PRINT("TOF_JF: init start\n");
-
   /* Identifiant unique du STM32F405 */
   volatile uint32_t *uid = (volatile uint32_t *)0x1FFF7A10;
 
@@ -522,7 +502,6 @@ static void init(dwDevice_t *dev)
 
   needRxStart = true;
 
-  DEBUG_PRINT("TOF_JF: init OK, myId=%04X\n", myId);
 }
 
 /* Stubs : locodeck.c peut appeler ces fonctions, elles ne doivent pas etre NULL */
